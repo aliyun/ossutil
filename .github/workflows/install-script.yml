@@ -1,0 +1,117 @@
+name: install-script
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'scripts/install.sh'
+      - 'scripts/install-test.sh'
+      - '.github/workflows/install-script.yml'
+  pull_request:
+    paths:
+      - 'scripts/install.sh'
+      - 'scripts/install-test.sh'
+      - '.github/workflows/install-script.yml'
+  workflow_dispatch:
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Syntax check
+        run: |
+          bash -n scripts/install.sh
+          bash -n scripts/install-test.sh
+
+      - name: Resolve install paths
+        run: |
+          set -eu
+          if [ "$(uname)" = "Darwin" ]; then
+            echo "BIN_DIR=/usr/local/bin" >> "$GITHUB_ENV"
+          else
+            echo "BIN_DIR=/usr/bin" >> "$GITHUB_ENV"
+          fi
+          case "$(uname -m)" in
+            x86_64|amd64)  suffix=64 ;;
+            aarch64|arm64) suffix=64 ;;
+            *)             suffix=32 ;;
+          esac
+          if [ "$(uname)" = "Darwin" ]; then
+            echo "ALIAS_NAME=ossutilmac${suffix}" >> "$GITHUB_ENV"
+          else
+            echo "ALIAS_NAME=ossutil${suffix}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Fresh install via install.sh
+        run: |
+          set -eu
+          sudo rm -f "$BIN_DIR/ossutil" "$BIN_DIR/$ALIAS_NAME"
+          sudo bash scripts/install.sh
+          test -x "$BIN_DIR/ossutil"
+          test -x "$BIN_DIR/$ALIAS_NAME"
+          ossutil --version
+
+      - name: Installed version matches version.txt
+        run: |
+          set -eu
+          expected=$(curl -fsS https://gosspublic.alicdn.com/ossutil/version.txt)
+          actual=$(ossutil --version | head -n 1)
+          echo "expected: $expected"
+          echo "actual:   $actual"
+          test "$actual" = "$expected"
+
+      - name: Second run reports up to date
+        run: |
+          set +e
+          sudo bash scripts/install.sh > second.log 2>&1
+          rc=$?
+          set -e
+          cat second.log
+          if [ "$rc" -ne 3 ]; then
+            echo "expected exit 3 on second run, got $rc"
+            exit 1
+          fi
+
+      - name: Fresh install via install-test.sh
+        run: |
+          set -eu
+          sudo rm -f "$BIN_DIR/ossutil" "$BIN_DIR/$ALIAS_NAME"
+          sudo bash scripts/install-test.sh
+          test -x "$BIN_DIR/ossutil"
+          test -x "$BIN_DIR/$ALIAS_NAME"
+          ossutil --version
+
+      - name: Installed version matches version-test.txt
+        run: |
+          set -eu
+          expected=$(curl -fsS https://gosspublic.alicdn.com/ossutil/version-test.txt)
+          actual=$(ossutil --version | head -n 1)
+          echo "expected: $expected"
+          echo "actual:   $actual"
+          test "$actual" = "$expected"
+
+      - name: Second run of install-test.sh reports up to date
+        run: |
+          set +e
+          sudo bash scripts/install-test.sh > second-test.log 2>&1
+          rc=$?
+          set -e
+          cat second-test.log
+          if [ "$rc" -ne 3 ]; then
+            echo "expected exit 3 on second run, got $rc"
+            exit 1
+          fi
+
+      - name: Documented curl pipe form
+        run: |
+          set -eu
+          sudo rm -f "$BIN_DIR/ossutil" "$BIN_DIR/$ALIAS_NAME"
+          cat scripts/install.sh | sudo bash
+          test -x "$BIN_DIR/ossutil"
+          ossutil --version
